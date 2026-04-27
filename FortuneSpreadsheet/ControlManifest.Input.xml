@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<manifest>
+  <control namespace="FortunePCF" constructor="FortuneSpreadsheet" version="1.0.4" display-name-key="FortuneSpreadsheet" description-key="PCF control wrapping FortuneSheet (MIT) for spreadsheet editing in Power Apps Canvas Apps." control-type="standard">
+    <external-service-usage enabled="false">
+    </external-service-usage>
+    <property name="WorkbookData" display-name-key="Workbook Data" description-key="Workbook data as a FortuneSheet sheets-array JSON string (two-way bound)." of-type="Multiple" usage="bound" required="false" />
+    <property name="ReadOnly" display-name-key="Read Only" description-key="When true, all cell edits are blocked." of-type="TwoOptions" usage="input" required="false" default-value="false" />
+    <property name="EditableRanges" display-name-key="Editable Ranges" description-key="Cell ranges that remain editable while everything else on those sheets is locked. Pass a JSON array like [{&quot;range&quot;:&quot;A1:B5&quot;}, {&quot;sheet&quot;:&quot;Sheet1&quot;,&quot;range&quot;:&quot;C1&quot;}]." of-type="Multiple" usage="input" required="false" />
+    <property name="ProtectStructure" display-name-key="Protect Structure" description-key="Hides add/delete/rename/move/hide controls on sheet tabs (UI-only)." of-type="TwoOptions" usage="input" required="false" default-value="false" />
+    <property name="HostValues" display-name-key="Host Values" description-key="Record of named scalars exposed to the workbook via the HOST() formula." of-type="Object" usage="input" required="false" />
+    <resources>
+      <code path="index.ts" order="1" />
+      <css path="css/fortune.css" order="1" />
+      <css path="css/FortuneSpreadsheet.css" order="2" />
+    </resources>
+  </control>
+</manifest>

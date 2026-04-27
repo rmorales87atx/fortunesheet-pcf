@@ -1,0 +1,46 @@
+.fortune-pcf-host {
+    position: relative;
+    /* Width/height are set in pixels by index.ts from
+       context.mode.allocatedWidth/Height so FortuneSheet's flex chain
+       (.fortune-container { height: 100%; } → .fortune-sheet-area { flex: 1; })
+       has a concrete size to resolve against. The fallback values below only
+       kick in when allocated dimensions are missing or non-positive (some
+       test harnesses report -1 or 0). */
+    width: 100%;
+    height: 100%;
+    min-height: 400px;
+    overflow: hidden;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+}
+
+/* FortuneSheet's root flex container needs to fill the host explicitly;
+   without flex:1 it collapses to its intrinsic size and the canvas area
+   ends up 0px tall when the host's parent uses auto height. */
+.fortune-pcf-host > .fortune-container {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+}
+
+/* When ProtectStructure is true, hide the "+" add-sheet button.
+   FortuneSheet renders it as <div class="fortune-sheettab-button"
+   aria-label="New sheet">. The hook beforeAddSheet returning false also
+   blocks programmatic adds; this rule just hides the affordance.
+   Locale note: aria-label is locale-dependent. The control ships English
+   only, matching the rest of FortuneSheet's default. */
+.fortune-pcf-host.no-add-sheet .fortune-sheettab-button[aria-label="New sheet"] {
+    display: none !important;
+}
+
+/* Always hide the "Add N more rows at bottom / Back to the top" footer.
+   FortuneSheet renders it inside #luckysheet-bottom-add-row at the bottom
+   of the sheet area. We don't surface a way to grow the workbook through
+   that UI — the sheet already starts at 100×26 and external WorkbookData
+   payloads can set whatever `row`/`column` they need. Hiding it also
+   keeps ProtectStructure's promise consistent (no UI affordance to add
+   rows). */
+.fortune-pcf-host #luckysheet-bottom-add-row {
+    display: none !important;
+}
