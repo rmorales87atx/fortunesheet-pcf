@@ -85,24 +85,42 @@ The string is a serialized FortuneSheet sheets array. A minimal example:
 ]
 ```
 
-Cell field cheat-sheet (`celldata[i].v`):
+Cell field cheat-sheet (`celldata[i].v`) — sourced from FortuneSheet's
+[cell-format guide](https://github.com/ruilisi/fortune-sheet/blob/master/docs/guide/cell.md):
 
-| Field | Meaning                                                                 |
-| ----- | ----------------------------------------------------------------------- |
-| `v`   | Raw value (string, number, or boolean)                                  |
-| `m`   | Formatted display string (the engine recomputes for formulas)           |
-| `f`   | Formula text (`"=SUM(B2:C2)"`); the engine fills in `v`/`m` on calc     |
-| `ct`  | Cell type & format: `{ "fa": "<excel format>", "t": "s" \| "n" \| "b" }` |
-| `bl`  | Bold (`1` = on)                                                         |
-| `it`  | Italic                                                                  |
-| `un`  | Underline                                                               |
-| `fc`  | Font color, e.g. `"#111827"`                                            |
-| `bg`  | Background color                                                        |
-| `ff`  | Font family                                                             |
-| `fs`  | Font size (pt)                                                          |
-| `ht`  | Horizontal align: `0` center, `1` left, `2` right                       |
-| `vt`  | Vertical align: `0` center, `1` top, `2` bottom                         |
-| `tb`  | Text break: `"0"` truncate, `"1"` overflow, `"2"` wrap                  |
+| Field   | Meaning                                                                                       |
+| ------- | --------------------------------------------------------------------------------------------- |
+| `v`     | Raw value (string, number, or boolean)                                                        |
+| `m`     | Formatted display string (the engine recomputes for formulas)                                 |
+| `f`     | Formula text (`"=SUM(B2:C2)"`); the engine fills in `v`/`m` on calc                           |
+| `ct.t`  | Cell type: `"g"` general, `"s"` text, `"n"` number, `"d"` date/time                           |
+| `ct.fa` | Format string — see *Common `ct.fa` values* below                                             |
+| `bl`    | Bold: `0` regular, `1` bold                                                                   |
+| `it`    | Italic: `0` regular, `1` italic                                                               |
+| `un`    | Underline: `0` none, `1` underline                                                            |
+| `cl`    | Strikethrough: `0` regular, `1` strike                                                        |
+| `fc`    | Font color, hex (e.g. `"#990000"`)                                                            |
+| `bg`    | Background color, hex (e.g. `"#f6b26b"`)                                                      |
+| `ff`    | Font family — string name (e.g. `"Arial"`) or numeric index `0`–`12` (Times, Arial, Tahoma…) |
+| `fs`    | Font size in pt (e.g. `9`, `14`)                                                              |
+| `ht`    | Horizontal align: `0` center, `1` left, `2` right                                             |
+| `vt`    | Vertical align: `0` middle, `1` top, `2` bottom                                               |
+| `tr`    | Text rotation: `0` 0°, `1` 45°, `2` -45°, `3` vertical, `4` 90°, `5` -90°                     |
+| `tb`    | Text break: `"0"` truncate, `"1"` overflow, `"2"` wrap                                        |
+
+Common `ct.fa` values:
+
+| Category   | Format strings                                                                       |
+| ---------- | ------------------------------------------------------------------------------------ |
+| General    | `"General"` (auto), `"@"` (plain text)                                               |
+| Number     | `"0"`, `"0.0"`, `"0.00"`, `"#,##0"`, `"#,##0.00"`                                    |
+| Percentage | `"0%"`, `"0.00%"`                                                                    |
+| Scientific | `"0.00E+00"`, `"##0.0E+0"`                                                           |
+| Fraction   | `"# ?/?"`, `"# ??/??"`                                                               |
+| Currency   | `"$ 0.00"`, `"€ 0.00"`, `"¥ 0.00"`, `"¥(0.00)"` (accounting)                         |
+| Ten-thousand | `"w"`, `"w0.00"`                                                                   |
+| Time       | `"hh:mm"`, `"hh:mm AM/PM"`                                                           |
+| Date       | `"yyyy-MM-dd"`, `"yyyy/MM/dd"`, `"yyyy-MM-dd hh:mm"`                                 |
 
 The full type definition lives in `@fortune-sheet/core/dist/types.d.ts`
 (`Sheet`, `CellWithRowAndCol`, `Cell`); the snippet above covers the fields
@@ -110,26 +128,31 @@ makers most often need to author by hand.
 
 ### Reading `WorkbookData` from Power Fx (user-defined types)
 
-Hand-walking the workbook JSON in Power Fx is painful — `data` is a sparse,
-nullable, row-major 2-D matrix nested per sheet. The named types below model
-the FortuneSheet payload exactly, with `data` and `config` declared as
-`Dynamic` (the only cleanly-typed way to express "JSON shape Power Fx can't
-constrain"). A companion UDF `ReadWorkbookCells` flattens the workbook into a
-one-row-per-non-empty-cell table that drops straight into a Gallery,
-`Filter()`, or `Patch()`.
+The control emits each sheet's cells as a sparse `celldata` array — one
+record per non-empty cell, with `r`/`c`/`v` carrying row, column, and the
+cell payload. (Dense `data` matrices that bloat Power Apps state are stripped
+on emit; the engine accepts either form on input — see *Inputs that arrive
+as a dense `data` matrix* below.) The named types below model that emitted
+shape exactly, and a companion UDF `ReadWorkbookCells` flattens it into a
+one-row-per-cell table that drops straight into a Gallery, `Filter()`, or
+`Patch()`.
 
 > **Prerequisite**: enable both **User-defined types** and **User-defined
 > functions** in *Settings → Upcoming features* of the consuming app, and
 > declare the snippets below in **App.Formulas**.
 
 ```powerfx
-// Inner "ct" descriptor on a cell payload: { fa: "<excel format>", t: "s|n|b|d" }
+// Inner "ct" descriptor on a cell payload.
+//   t  — cell type: "g" general, "s" text, "n" number, "d" date/time
+//   fa — format string, e.g. "General", "@", "0.00", "0%", "$ 0.00",
+//        "yyyy-MM-dd", "hh:mm AM/PM" (see the cell field cheat-sheet above
+//        for the full list).
 FortuneCellTypeInfo := Type({
     fa: Text,
     t:  Text
 });
 
-// celldata[i].v — the actual cell payload. Every field is optional in
+// The actual cell payload (celldata[i].v). Every field is optional in
 // FortuneSheet's emitted JSON; ParseJSON returns Blank() for missing keys
 // rather than failing, so over-declaring is safe.
 FortuneCell := Type({
@@ -137,17 +160,25 @@ FortuneCell := Type({
     m:  Text,                  // formatted display string
     f:  Text,                  // formula text, e.g. "=SUM(B2:C2)"
     ct: FortuneCellTypeInfo,
-    bl: Number,                // bold (1)
-    it: Number,                // italic (1)
-    un: Number,                // underline (1)
-    cl: Number,                // strike (1)
+    bl: Number,                // bold:          0 regular, 1 bold
+    it: Number,                // italic:        0 regular, 1 italic
+    un: Number,                // underline:     0 none,    1 underline
+    cl: Number,                // strikethrough: 0 regular, 1 strike
     fc: Text,                  // font color "#rrggbb"
-    bg: Text,                  // background color
-    ff: Text,                  // font family
+    bg: Text,                  // background color "#rrggbb"
+    ff: Text,                  // font family — string name (e.g. "Arial") or numeric index 0–12
     fs: Number,                // font size (pt)
     ht: Number,                // horizontal align: 0 center, 1 left, 2 right
-    vt: Number,                // vertical align:  0 center, 1 top, 2 bottom
-    tb: Text                   // text-break: "0" truncate, "1" overflow, "2" wrap
+    vt: Number,                // vertical align:   0 middle, 1 top,  2 bottom
+    tr: Number,                // text rotation:    0 0°, 1 45°, 2 -45°, 3 vertical, 4 90°, 5 -90°
+    tb: Text                   // text break: "0" truncate, "1" overflow, "2" word-wrap
+});
+
+// One non-empty cell entry inside a sheet's `celldata` array.
+FortuneCellEntry := Type({
+    r: Number,                 // 0-based row index
+    c: Number,                 // 0-based column index
+    v: FortuneCell
 });
 
 // A single sheet.
@@ -160,7 +191,7 @@ FortuneSheet := Type({
     status:   Number,          // 1 = active sheet
     color:    Text,            // tab color (optional)
     hide:     Number,          // 1 = hidden
-    data:     Dynamic,         // 2-D row-major array; cells are null or a record
+    celldata: [FortuneCellEntry],
     config:   Dynamic
 });
 
@@ -173,41 +204,27 @@ WorkbookCells := Type([{
     Formatted: Text, Formula: Text, Kind: Text, Format: Text
 }]);
 
-// Flatten the workbook into one row per *non-empty* cell.
-// Walks the Untyped `data` matrix using each sheet's row/column bounds; casts
-// the leaf to FortuneCell only after confirming the position isn't null.
-ReadWorkbookCells(json: Text): WorkbookCells = With({ book: ParseJSON(json, FortuneWorkbook) },
-    With(
-        { rows: First(book).row, cols: First(book).column, n: CountRows(book) },
-        Filter(
-            ForAll(
-                Sequence(n * rows * cols) As I,
-                With(
-                    {
-                        sIdx: Int((I.Value - 1) / (rows * cols)) + 1,
-                        rIdx: Mod(Int((I.Value - 1) / cols), rows) + 1,
-                        cIdx: Mod(I.Value - 1, cols) + 1
-                    },
-                    With(
-                        { S: Index(book, sIdx), u0: Index(Index(Index(book, sIdx).data, rIdx), cIdx) },
-                        If(
-                            IsBlank(u0),
-                            Blank(),
-                            With(
-                                { cell: AsType(u0, FortuneCell) },
-                                {
-                                    Sheet: S.name, Row: rIdx, Column: cIdx,    // 1-based, matching spreadsheet conventions
-                                    Value: cell.v, Formatted: cell.m, Formula: cell.f,
-                                    Kind: cell.ct.t, Format: cell.ct.fa
-                                }
-                            )
-                        )
-                    )
-                )
-            ),
-            !IsBlank(Sheet)
+// Flatten the workbook into one row per non-empty cell. Iterates each sheet's
+// `celldata` directly — no full grid sweep, so cost scales with the number of
+// populated cells, not row × column.
+ReadWorkbookCells(json: Text): WorkbookCells = Ungroup(
+    ForAll(
+        ParseJSON(json, FortuneWorkbook) As S,
+        ForAll(
+            S.celldata As E,
+            {
+                Sheet:     S.name,
+                Row:       E.r + 1,            // 1-based, matching spreadsheet conventions
+                Column:    E.c + 1,
+                Value:     E.v.v,
+                Formatted: E.v.m,
+                Formula:   E.v.f,
+                Kind:      E.v.ct.t,
+                Format:    E.v.ct.fa
+            }
         )
-    )
+    ),
+    Value
 );
 ```
 
@@ -240,15 +257,22 @@ Notes:
   consumers must coerce on read: `Text(row.Value)`, `Value(row.Value)`,
   `Boolean(row.Value)`, or `DateValue(row.Formatted)` based on `row.Kind`
   (`"s"` / `"n"` / `"b"` / `"d"`).
-- **`ReadWorkbookCells` assumes uniform `row × column` bounds** across sheets
-  (it pulls them from the first sheet to size the flat sweep). FortuneSheet's
-  defaults make every sheet 100×26, so this holds for normal workbooks. For
-  workbooks with mixed sheet sizes, switch to a nested-`ForAll` + double
-  `Ungroup` form.
-- **Cost**: the flat sweep is `n × row × column` `Index` lookups per call.
-  For a single 100×26 sheet that's 2,600 — fine. Wrap the call in a
-  `Set(varCells, ...)` to memoize and bind galleries to `varCells` rather
-  than calling the UDF in a property expression that re-evaluates often.
+- **Cost**: scales with the number of populated cells, not the grid size.
+  Wrap the call in a `Set(varCells, ...)` to memoize and bind galleries to
+  `varCells` rather than calling the UDF in a property expression that
+  re-evaluates often.
+
+#### Inputs that arrive as a dense `data` matrix
+
+Some sources (older exports, third-party tools) emit the workbook in the
+dense `data` form instead of `celldata`. The control accepts both shapes —
+inputs with `data` are converted to `celldata` internally before mounting,
+and the next emission goes back out as `celldata`. If you need to read a raw
+`data`-form workbook from Power Fx (not the control's output), declare a
+parallel `FortuneSheetDense := Type({ ..., data: Dynamic })` and walk the
+nested matrix with `Index(Index(s.data, r), c)`. The `celldata`-based UDF
+above is the right starting point for anything that came out of
+`FortuneSpreadsheetN.WorkbookData`.
 
 ### Bootstrapping `WorkbookData` from an existing .xlsx
 
@@ -578,6 +602,13 @@ themselves automatically.
   FortuneSheet's API surface as of 1.0.4.
 - **Paste is denied while `EditableRanges` is active.** This is a deliberate
   conservative choice — see the section above.
+- **Full-column references with `MATCH(..., 0)` crash.** Patterns like
+  `=INDEX(Sheet2!B:B, MATCH($A2, Sheet2!$A:$A, 0))` work in Excel but throw
+  `#ERROR!` here. The bundled `@formulajs/formulajs` `MATCH` calls
+  `.toLowerCase()` on every cell value when matching strings, and full-column
+  ranges include trailing `null` cells beyond the data — the first null
+  blows up. **Workaround:** bound the range to actual data, e.g.
+  `=INDEX(Sheet2!$B$1:$B$20, MATCH($A2, Sheet2!$A$1:$A$20, 0))`.
 - **`HOST()` is not in the autocomplete dropdown.** The function evaluates
   fine when typed; it just isn't advertised by the formula-bar suggestions.
 - **`HOST()` lookups are screen-global.** All `FortuneSpreadsheet` instances
@@ -622,6 +653,19 @@ themselves automatically.
 - **`WorkbookData` doesn't update on every keystroke** — By design. Edits
   are debounced for 250 ms before `notifyOutputChanged` fires, both to limit
   Power Fx churn and to coalesce paste / fill-down operations.
+- **Workbook renders blank after a programmatic `Set()` to dense `data`** —
+  Fixed in 1.0.5. Previously, JSON containing `data` (a dense matrix) but no
+  `celldata` slot triggered FortuneSheet's `initSheetData` to overwrite
+  `data` with an empty grid; the control now converts `data` → `celldata`
+  before mounting so both shapes round-trip cleanly.
+- **A programmatic reset (`Set(workbookVar, originalJson)`) is silently
+  ignored** — Fixed in 1.0.5. Previously, the echo-detector compared
+  incoming JSON against the *original* applied state forever, so resetting
+  back to that value looked like a stale echo. The detector now tracks the
+  *current* engine state, so any push that differs from what's on screen
+  takes effect.
+- **A formula like `=INDEX(Other!B:B, MATCH(...))` returns `#ERROR!`** —
+  See the matching entry under *Limitations* above.
 - **`HOST("foo")` returns `#N/A`** — The key isn't present in `HostValues`.
   Lookup is case-sensitive; check spelling and that the Power Fx expression
   actually returned a value.

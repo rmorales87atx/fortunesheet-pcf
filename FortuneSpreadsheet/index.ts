@@ -2,7 +2,7 @@ import * as React from "react";
 import { createRoot, Root } from "react-dom/client";
 import { WorkbookInstance } from "@fortune-sheet/react";
 import { locale } from "@fortune-sheet/core";
-import type { Sheet, Hooks, Context } from "@fortune-sheet/core";
+import type { Sheet, Hooks, Context, Cell, CellWithRowAndCol } from "@fortune-sheet/core";
 import * as formulaParser from "@fortune-sheet/formula-parser";
 
 import { Host, HostController, HostProps } from "./Host";
@@ -157,6 +157,8 @@ export class FortuneSpreadsheet implements ComponentFramework.StandardControl<II
     private _dataVersion = 0;
     private _resizeObserver?: ResizeObserver;
     private _resizeRaf?: number;
+    private _onContextMenuCapture?: (e: Event) => void;
+    private _onWheelCapture?: (e: Event) => void;
 
     public init(
         _context: ComponentFramework.Context<IInputs>,
@@ -182,6 +184,44 @@ export class FortuneSpreadsheet implements ComponentFramework.StandardControl<II
         } catch (err) {
             this._renderInitError(err);
         }
+
+        // Power Apps Player attaches container-level listeners that swallow
+        // events FortuneSheet expects to consume itself. Handlers below
+        // intercept those events before they leave (or sometimes before
+        // they reach) the control's DOM subtree.
+        //
+        // contextmenu — bubble phase: fortune-sheet's React-rendered
+        //   context menu is built during the target/bubble of the right-
+        //   click; we just stop the event before PA's app shell can
+        //   dismiss it on the way up.
+        this._onContextMenuCapture = (e: Event) => { e.stopPropagation(); };
+        // wheel — CAPTURE phase: PA's app frame intercepts upward wheel
+        //   deltas (the original report: "down works, up doesn't"). To
+        //   guarantee both directions, we capture the event at the host
+        //   before any descendant runs, suppress fortune-sheet's own wheel
+        //   handler entirely, and drive the engine's scroll by setting
+        //   `.luckysheet-scrollbar-y/.luckysheet-scrollbar-x.scrollTop/
+        //   scrollLeft` directly — those elements have onScroll handlers
+        //   that update context state and trigger a re-render, so the
+        //   engine still does the actual repaint. Loses the engine's
+        //   row-snap step, but a pixel-level wheel scroll is the canonical
+        //   spreadsheet UX anyway.
+        this._onWheelCapture = (e: Event) => {
+            const we = e as WheelEvent;
+            e.stopPropagation();
+            if (we.cancelable) we.preventDefault();
+            if (we.deltaY === 0 && we.deltaX === 0) return;
+            if (we.deltaY !== 0) {
+                const sbY = this._container.querySelector(".luckysheet-scrollbar-y") as HTMLElement | null;
+                if (sbY) sbY.scrollTop = sbY.scrollTop + we.deltaY;
+            }
+            if (we.deltaX !== 0) {
+                const sbX = this._container.querySelector(".luckysheet-scrollbar-x") as HTMLElement | null;
+                if (sbX) sbX.scrollLeft = sbX.scrollLeft + we.deltaX;
+            }
+        };
+        container.addEventListener("contextmenu", this._onContextMenuCapture);
+        container.addEventListener("wheel", this._onWheelCapture, { capture: true, passive: false });
 
         // FortuneSheet's <Workbook> only re-lays-out on `window.resize`
         // (see node_modules/@fortune-sheet/react: useEffect attaches
@@ -332,6 +372,16 @@ export class FortuneSpreadsheet implements ComponentFramework.StandardControl<II
         }
         try { this._resizeObserver?.disconnect(); } catch { /* ignore */ }
         this._resizeObserver = undefined;
+        if (this._container) {
+            if (this._onContextMenuCapture) {
+                this._container.removeEventListener("contextmenu", this._onContextMenuCapture);
+            }
+            if (this._onWheelCapture) {
+                this._container.removeEventListener("wheel", this._onWheelCapture, true);
+            }
+        }
+        this._onContextMenuCapture = undefined;
+        this._onWheelCapture = undefined;
         try { this._root?.unmount(); } catch { /* ignore */ }
         this._root = undefined;
         this._mounted = false;
@@ -516,15 +566,21 @@ export class FortuneSpreadsheet implements ComponentFramework.StandardControl<II
     }
 
     private _emit(d: Sheet[]): void {
+        // FortuneSheet's onChange hands us sheets with `data` populated
+        // (a rows×cols dense matrix). Emit them as `celldata` (sparse) so
+        // the JSON stays compact in Power Apps state AND round-trips back
+        // through `_toSheets` cleanly — see _toSheets for why a sheet with
+        // `data` but no `celldata` blanks the workbook on remount.
+        const projected = this._projectForEmit(d);
         let json: string;
         try {
-            json = JSON.stringify(d);
+            json = JSON.stringify(projected);
         } catch (err) {
             console.error("[FortuneSpreadsheet] serialize failed", err);
             return;
         }
         if (json === this._lastEmitted) return;
-        const norm = this._canonicalize(d);
+        const norm = this._canonicalize(projected);
         // If the engine produced the same workbook (modulo key order) as the
         // last input we accepted from Power Apps, swallow — that's the
         // initial-load echo path.
@@ -536,10 +592,36 @@ export class FortuneSpreadsheet implements ComponentFramework.StandardControl<II
         }
         this._lastEmitted = json;
         this._lastEmittedNorm = norm;
+        // The engine state has now diverged from whatever the maker last
+        // pushed in via WorkbookData. Update _lastAppliedNorm to match the
+        // emitted state — otherwise a maker who programmatically resets
+        // WorkbookData back to the original value gets silently ignored
+        // (it would match the stale _lastAppliedNorm and look like an echo).
+        this._lastAppliedNorm = norm;
+        this._lastApplied = json;
         this._rememberEmit(norm);
         // eslint-disable-next-line no-console
         console.log("[FS] notifyOutputChanged", { jsonLen: json.length });
         this._notifyOutputChanged();
+    }
+
+    /** Convert engine-internal `data` matrices to sparse `celldata` for
+     * emission. Idempotent: sheets that already have `celldata` and no
+     * `data` pass through. */
+    private _projectForEmit(d: Sheet[]): Sheet[] {
+        return d.map((s) => {
+            if (!s || typeof s !== "object") return s;
+            // If celldata is already populated and data is absent, no-op.
+            if (Array.isArray(s.celldata) && !Array.isArray(s.data)) return s;
+            const out: Sheet = { ...s };
+            if (Array.isArray(s.data) && s.data.length > 0) {
+                out.celldata = this._dataToCelldata(s.data);
+            } else if (out.celldata == null) {
+                out.celldata = [];
+            }
+            delete out.data;
+            return out;
+        });
     }
 
     private _rememberEmit(norm: string): void {
@@ -586,14 +668,47 @@ export class FortuneSpreadsheet implements ComponentFramework.StandardControl<II
         // Backfill required defaults on each sheet so FortuneSheet doesn't
         // render a 0×0 grid (causes "A1:NaN" in the cell-ref readout) when
         // makers pass a minimal `[{ "name": "X" }]` payload.
-        return parsed.map((s, i) => ({
-            row: 100,
-            column: 26,
-            status: i === 0 ? 1 : 0,
-            celldata: [],
-            config: {},
-            ...s,
-        }));
+        return parsed.map((s, i) => {
+            const out: Sheet = {
+                row: 100,
+                column: 26,
+                status: i === 0 ? 1 : 0,
+                config: {},
+                ...s,
+            };
+            // FortuneSheet's initSheetData ALWAYS rebuilds `data` from
+            // `celldata` on mount (see core/dist/index.js:initSheetData and
+            // react/dist/index.js's local copy). If incoming JSON has only
+            // `data` (typical when a previous emission round-tripped
+            // through Power Apps) and we leave `celldata` undefined, the
+            // engine treats it as empty and overwrites `data` with a
+            // rows×cols matrix of nulls — the workbook renders blank.
+            // Convert `data` → `celldata` here, then drop `data` so there's
+            // a single source of truth the engine consumes correctly.
+            if (out.celldata == null && Array.isArray(out.data) && out.data.length > 0) {
+                out.celldata = this._dataToCelldata(out.data);
+            } else if (out.celldata == null) {
+                out.celldata = [];
+            }
+            delete out.data;
+            return out;
+        });
+    }
+
+    /** Sparse projection of a dense cell matrix. Mirrors fortune-sheet's
+     * own `dataToCelldata` helper — kept local to avoid depending on a
+     * private export. */
+    private _dataToCelldata(data: (Cell | null)[][]): CellWithRowAndCol[] {
+        const out: CellWithRowAndCol[] = [];
+        for (let r = 0; r < data.length; r += 1) {
+            const row = data[r];
+            if (!Array.isArray(row)) continue;
+            for (let c = 0; c < row.length; c += 1) {
+                const v = row[c];
+                if (v != null) out.push({ r, c, v });
+            }
+        }
+        return out;
     }
 
     private _defaultSheet(): Sheet {
@@ -613,11 +728,35 @@ export class FortuneSpreadsheet implements ComponentFramework.StandardControl<II
         // Studio supplies allocated pixel dimensions via mode. Player and
         // standalone harness report -1 and expect the control to fill its
         // host slot — clear the inline overrides and let the
-        // .fortune-pcf-host class do the work (100% + min-height: 300px).
+        // .fortune-pcf-host class do the work (100% + min-height: 400px).
+        //
+        // CRITICAL: when we DO have an allocated height, also pin
+        // `min-height` and `max-height` inline. The CSS fallback declares
+        // `min-height: 400px`, which silently overrides smaller allocated
+        // heights and causes the control to bleed below the slot into
+        // adjacent Power Apps controls. Setting both bounds inline locks
+        // the host to exactly the allocated pixels.
         const w = context.mode?.allocatedWidth;
         const h = context.mode?.allocatedHeight;
-        this._container.style.width = typeof w === "number" && w > 0 ? `${w}px` : "";
-        this._container.style.height = typeof h === "number" && h > 0 ? `${h}px` : "";
+        const s = this._container.style;
+        if (typeof w === "number" && w > 0) {
+            s.width = `${w}px`;
+            s.minWidth = `${w}px`;
+            s.maxWidth = `${w}px`;
+        } else {
+            s.width = "";
+            s.minWidth = "";
+            s.maxWidth = "";
+        }
+        if (typeof h === "number" && h > 0) {
+            s.height = `${h}px`;
+            s.minHeight = `${h}px`;
+            s.maxHeight = `${h}px`;
+        } else {
+            s.height = "";
+            s.minHeight = "";
+            s.maxHeight = "";
+        }
     }
 
     private _renderInitError(err: unknown): void {

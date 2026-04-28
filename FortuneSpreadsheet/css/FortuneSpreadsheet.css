@@ -1,14 +1,18 @@
 .fortune-pcf-host {
     position: relative;
     /* Width/height are set in pixels by index.ts from
-       context.mode.allocatedWidth/Height so FortuneSheet's flex chain
-       (.fortune-container { height: 100%; } → .fortune-sheet-area { flex: 1; })
-       has a concrete size to resolve against. The fallback values below only
-       kick in when allocated dimensions are missing or non-positive (some
-       test harnesses report -1 or 0). */
+       context.mode.allocatedWidth/Height. When allocated dimensions are
+       missing (Player can report -1) the percentage fallback fills the
+       parent slot. NOTE: deliberately no min-height — a static fallback
+       (e.g. 400px) silently overrode shorter slot allocations and caused
+       the bottom of the spreadsheet (sheet tabs + status bar) to bleed
+       into adjacent Power Apps controls below the slot.
+       overflow: hidden keeps the spreadsheet body from spilling past the
+       allocated bounds. The cell context-menu's clipping near the host
+       edges is the documented tradeoff — fortune-sheet does not portal it
+       and reworking the engine to do so is out of scope. */
     width: 100%;
     height: 100%;
-    min-height: 400px;
     overflow: hidden;
     box-sizing: border-box;
     display: flex;

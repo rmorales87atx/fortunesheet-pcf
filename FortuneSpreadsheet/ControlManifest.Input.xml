@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <manifest>
-  <control namespace="FortunePCF" constructor="FortuneSpreadsheet" version="1.0.4" display-name-key="FortuneSpreadsheet" description-key="PCF control wrapping FortuneSheet (MIT) for spreadsheet editing in Power Apps Canvas Apps." control-type="standard">
+  <control namespace="FortunePCF" constructor="FortuneSpreadsheet" version="1.0.9" display-name-key="FortuneSpreadsheet" description-key="PCF control wrapping FortuneSheet (MIT) for spreadsheet editing in Power Apps Canvas Apps." control-type="standard">
     <external-service-usage enabled="false">
     </external-service-usage>
     <property name="WorkbookData" display-name-key="Workbook Data" description-key="Workbook data as a FortuneSheet sheets-array JSON string (two-way bound)." of-type="Multiple" usage="bound" required="false" />
